@@ -1,18 +1,20 @@
 <script setup>
 import { ref, onMounted } from 'vue'
+import api from '../services/api'
 
 const hymns = ref([])
 const searchQuery = ref('')
 const loading = ref(true)
 
 onMounted(async () => {
-  // Mock data for UI preview
-  hymns.value = [
-    { uuid: '1', name: 'Holy, Holy, Holy', number: 362, hymnal: { name: 'The Hymnal 1982' } },
-    { uuid: '2', name: 'Amazing Grace', number: 671, hymnal: { name: 'The Hymnal 1982' } },
-    { uuid: '3', name: 'Be Thou My Vision', number: 488, hymnal: { name: 'The Hymnal 1982' } }
-  ]
-  loading.value = false
+  try {
+    const response = await api.get('/core/hymns');
+    hymns.value = response.data;
+  } catch (error) {
+    console.error("Failed to load hymns:", error);
+  } finally {
+    loading.value = false;
+  }
 })
 </script>
 

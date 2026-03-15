@@ -8,7 +8,7 @@ This file documents the core engineering conventions for the Hymnal Recording Li
 - Contributors should run `pre-commit` at the end of every development session before handing off work.
 
 ## 2. Backend Environment and Dependencies
-- **PostgreSQL**: We use PostgreSQL as our database. A `docker-compose.yml` file is provided in the root to easily run a local instance mapping to the backend.
+- **PostgreSQL**: We use PostgreSQL as our database. A local PostgreSQL server must be running and mapped to the credentials in `.env` (e.g., via `brew install postgresql` on macOS).
 - **Environment Variables**: The database credentials and other secrets must be loaded from a `.env` file using `django-environ`. A `.env.example` file is provided for scaffolding.
 - **Python Dependencies**: All Python dependencies must be strictly declared in `/api/requirements.txt`.
 - **Installation**: Use `uv` to install dependencies. Contributors and agents must run:

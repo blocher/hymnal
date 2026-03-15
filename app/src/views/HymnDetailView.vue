@@ -1,25 +1,21 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
+import api from '../services/api'
 
 const route = useRoute()
 const hymn = ref(null)
 const loading = ref(true)
 
 onMounted(async () => {
-  // Mock data for preview
-  hymn.value = {
-    uuid: '1',
-    name: 'Holy, Holy, Holy',
-    number: 362,
-    hymnal: { name: 'The Hymnal 1982' },
-    tune: { tune_name: 'Nicaea' },
-    verses: [
-      { uuid: 'v1', number: 1, lines: [{ uuid: 'l1', text: 'Holy, holy, holy! Lord God Almighty!' }, { uuid: 'l2', text: 'Early in the morning our song shall rise to thee:' }] },
-      { uuid: 'v2', number: 2, lines: [{ uuid: 'l3', text: 'Holy, holy, holy! All the saints adore thee,' }, { uuid: 'l4', text: 'Casting down their golden crowns around the glassy sea;' }] }
-    ]
+  try {
+    const response = await api.get(`/core/hymns/${route.params.id}`);
+    hymn.value = response.data;
+  } catch (error) {
+    console.error("Failed to load hymn details:", error);
+  } finally {
+    loading.value = false;
   }
-  loading.value = false
 })
 </script>
 

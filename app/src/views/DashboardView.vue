@@ -1,10 +1,11 @@
 <script setup>
+import { authState } from '../services/auth'
 </script>
 
 <template>
   <div class="space-y-8 animate-in fade-in duration-500">
     <header>
-      <h1 class="text-3xl font-extrabold text-stone-900">Dashboard</h1>
+      <h1 class="text-3xl font-extrabold text-stone-900">Welcome, {{ authState.user?.email.split('@')[0] }}</h1>
       <p class="text-stone-600 mt-2">Manage your contributions and choir affiliations.</p>
     </header>
 
