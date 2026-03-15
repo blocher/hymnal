@@ -12,3 +12,5 @@ django-environ>=0.11.2
 pre-commit>=3.6.0
 pytest-django>=4.8.0
 psycopg2-binary==2.9.10
+requests>=2.31.0
+beautifulsoup4>=4.12.0

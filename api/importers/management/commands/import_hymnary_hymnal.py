@@ -52,23 +52,35 @@ class Command(BaseCommand):
                     defaults={"hymnary_url": hymnal_data["url"]},
                 )
 
-            # 1. Fetch index page
-            index_url = hymnal_data["url"]
-            headers = {"User-Agent": "Mozilla/5.0 (compatible; HymnalRecorderBot/1.0)"}
-            response = requests.get(index_url, headers=headers)
-            if response.status_code != 200:
-                self.stdout.write(self.style.ERROR(f"Failed to fetch {index_url}"))
-                continue
-
-            soup = BeautifulSoup(response.text, "html.parser")
-            # Assuming rows of hymns are listed in a table with a link containing /hymn/
             hymn_links = []
-            for a in soup.find_all("a", href=True):
-                if f"/hymn/{code.upper()}" in a["href"]:
-                    href = a["href"]
-                    if not href.startswith("http"):
-                        href = f"https://hymnary.org{href}"
-                    hymn_links.append(href)
+            next_url = hymnal_data["url"]
+            headers = {"User-Agent": "Mozilla/5.0 (compatible; HymnalRecorderBot/1.0)"}
+
+            while next_url:
+                self.stdout.write(f"Fetching index page: {next_url}")
+                response = requests.get(next_url, headers=headers)
+                if response.status_code != 200:
+                    self.stdout.write(self.style.ERROR(f"Failed to fetch {next_url}"))
+                    break
+
+                soup = BeautifulSoup(response.text, "html.parser")
+                for a in soup.find_all("a", href=True):
+                    href = a["href"].split("#")[0]  # Strip fragments
+                    if f"/hymn/{code.upper()}" in href and "/page/" not in href:
+                        if not href.startswith("http"):
+                            href = f"https://hymnary.org{href}"
+                        hymn_links.append(href)
+
+                pager = soup.select_one(".pager-next a")
+                if pager and pager.get("href"):
+                    href = pager["href"]
+                    next_url = (
+                        f"https://hymnary.org{href}"
+                        if not href.startswith("http")
+                        else href
+                    )
+                else:
+                    break
 
             # Deduplicate while preserving order length
             hymn_links = list(dict.fromkeys(hymn_links))
@@ -92,9 +104,8 @@ class Command(BaseCommand):
 
                 detail_soup = BeautifulSoup(resp.text, "html.parser")
 
-                # Title typically in h1
-                h1 = detail_soup.find("h1")
-                raw_title = h1.text.strip() if h1 else "Unknown Title"
+                h2s = detail_soup.find_all("h2")
+                raw_title = h2s[-1].text.strip() if h2s else "Unknown Title"
 
                 # Parse number and service_music from URL or title
                 # e.g. https://hymnary.org/hymn/EH1982/S4 or 123
@@ -198,12 +209,15 @@ class Command(BaseCommand):
             )
 
     def _parse_lyrics(self, soup, hymn):
-        # Very rough heuristic for text blocks
-        authority_text = soup.find("div", id="authority_text")
-        if not authority_text:
+        text_div = soup.find("div", id="text")
+        if not text_div:
             return
 
-        p_tags = authority_text.find_all("p")
+        p_tags = text_div.find_all("p", recursive=False)
+        if not p_tags:
+            # Fallback if wrapped
+            p_tags = text_div.find_all("p")
+
         if not p_tags:
             return
 
