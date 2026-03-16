@@ -1,221 +1,299 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import api from '../services/api'
+import { authState } from '../services/auth'
 
 const route = useRoute()
+const router = useRouter()
+
 const hymn = ref(null)
+const dashboard = ref(null)
 const loading = ref(true)
+const notice = ref('')
+const errorMsg = ref('')
+const claiming = ref(false)
+const uploading = ref(false)
+const showUploadForm = ref(false)
+
+const selectedChoirId = ref('')
+const performerDetails = ref('')
+const releaseConsent = ref(false)
+const audioFile = ref(null)
 
 const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8000/api'
 const mediaBase = apiBase.replace(/\/api\/?$/, '')
 
-function mediaUrl(path) {
+const scoreUrl = computed(() => buildMediaUrl(hymn.value?.score))
+const organUrl = computed(() => buildMediaUrl(hymn.value?.organ_music))
+const isPdf = computed(() => /\.pdf$/i.test(hymn.value?.score || ''))
+const canUpload = computed(() => hymn.value?.can_upload && authState.isAuthenticated)
+
+function buildMediaUrl(path) {
   if (!path) return null
   if (path.startsWith('http://') || path.startsWith('https://')) return path
   return `${mediaBase}${path.startsWith('/') ? '' : '/'}${path}`
 }
 
-const hasLyrics = computed(() => {
-  const verses = hymn.value?.verses ?? []
-  return verses.some((v) => v.lines?.length > 0)
-})
-
-const scoreUrl = computed(() => {
-  const path = hymn.value?.score
-  return path ? mediaUrl(path) : null
-})
-
-const isScorePdf = computed(() => {
-  const path = hymn.value?.score ?? ''
-  return /\.pdf$/i.test(path)
-})
-
-const hasTextInfo = computed(() => {
-  const info = hymn.value?.text_information
-  return info && typeof info === 'object' && Object.keys(info).length > 0
-})
-
-const hasTuneInfo = computed(() => {
-  const info = hymn.value?.tune_information
-  return info && typeof info === 'object' && Object.keys(info).length > 0
-})
-
-const hasCopyrightInfo = computed(() => {
-  const h = hymn.value
-  if (!h) return false
-  if (h.text_copyrighted || h.music_copyrighted) return true
-  return !!getCopyrightText(h.text_information) || !!getCopyrightText(h.tune_information)
-})
-
-function formatInfoEntries(info) {
-  if (!info || typeof info !== 'object') return []
-  return Object.entries(info).filter(([, val]) => val != null && String(val).trim())
-}
-
-function getCopyrightText(info) {
-  if (!info || typeof info !== 'object') return null
-  const key = Object.keys(info).find((k) => k.toLowerCase() === 'copyright')
-  return key ? info[key] : null
-}
-
-onMounted(async () => {
+async function loadHymn() {
+  loading.value = true
   try {
     const response = await api.get(`/core/hymns/${route.params.id}`)
     hymn.value = response.data
   } catch (error) {
-    console.error('Failed to load hymn details:', error)
+    console.error('Failed to load hymn', error)
+    errorMsg.value = 'Unable to load hymn details.'
   } finally {
     loading.value = false
   }
+}
+
+async function loadDashboard() {
+  if (!authState.isAuthenticated) return
+  try {
+    const response = await api.get('/submissions/dashboard')
+    dashboard.value = response.data
+    selectedChoirId.value = response.data.choirs?.[0]?.uuid || ''
+  } catch (error) {
+    console.error('Failed to load dashboard data', error)
+  }
+}
+
+async function claimHymn() {
+  if (!authState.isAuthenticated) {
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
+  claiming.value = true
+  notice.value = ''
+  errorMsg.value = ''
+  try {
+    await api.post(`/submissions/claims?hymn_id=${route.params.id}`)
+    notice.value = 'Hymn claimed. You can track it from your dashboard.'
+    await Promise.all([loadHymn(), loadDashboard()])
+  } catch (error) {
+    errorMsg.value = error?.response?.data?.detail || 'Could not claim hymn.'
+  } finally {
+    claiming.value = false
+  }
+}
+
+async function uploadRecording() {
+  if (!authState.isAuthenticated) {
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
+  if (!audioFile.value) {
+    errorMsg.value = 'Choose an audio file before uploading.'
+    return
+  }
+  uploading.value = true
+  notice.value = ''
+  errorMsg.value = ''
+  try {
+    const formData = new FormData()
+    formData.append('hymn_id', route.params.id)
+    if (selectedChoirId.value) formData.append('choir_id', selectedChoirId.value)
+    formData.append('performer_details', performerDetails.value)
+    formData.append('release_to_public_domain', releaseConsent.value ? 'true' : 'false')
+    formData.append('audio_file', audioFile.value)
+    await api.post('/submissions/recordings', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    notice.value = 'Recording uploaded for review.'
+    showUploadForm.value = false
+    performerDetails.value = ''
+    releaseConsent.value = false
+    audioFile.value = null
+    await Promise.all([loadHymn(), loadDashboard()])
+  } catch (error) {
+    errorMsg.value = error?.response?.data?.detail || 'Could not upload recording.'
+  } finally {
+    uploading.value = false
+  }
+}
+
+watch(
+  () => route.params.id,
+  async () => {
+    await Promise.all([loadHymn(), loadDashboard()])
+  },
+)
+
+onMounted(async () => {
+  await Promise.all([loadHymn(), loadDashboard()])
 })
 </script>
 
 <template>
-  <div class="animate-in fade-in duration-500">
-    <div v-if="loading" class="flex justify-center py-12">
-      <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-orange-600"></div>
-    </div>
-    <div v-else-if="!hymn" class="text-center py-12 text-stone-500">Hymn not found</div>
-    <div v-else class="space-y-8">
-      <header class="pb-6 border-b border-stone-200">
-        <h1 class="text-3xl md:text-5xl font-extrabold text-black mb-4">{{ hymn.name }}</h1>
-        <div class="flex flex-wrap gap-2">
-          <span class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-stone-100 text-stone-800 border border-stone-200 shadow-sm">
-            {{ hymn.hymnal.name }} #{{ hymn.number }}
-          </span>
-          <span v-if="hymn.tune" class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-stone-100 text-stone-800 border border-stone-200 shadow-sm">
-            Tune: {{ hymn.tune.tune_name }}
-          </span>
+  <div v-if="loading" class="empty-state-card">
+    <h1>Opening the hymn…</h1>
+  </div>
+
+  <div v-else-if="hymn" class="page-stack">
+    <section class="section-panel section-panel--split">
+      <div>
+        <p class="eyebrow">{{ hymn.hymnal.name }} · {{ hymn.display_number }}</p>
+        <h1>{{ hymn.name }}</h1>
+        <p class="lede" v-if="hymn.tune">Tune: {{ hymn.tune.tune_name }}</p>
+        <div class="chip-row mt-4">
+          <span class="status-pill" :class="`status-pill--${hymn.recording_status}`">{{ hymn.recording_status }}</span>
+          <span class="chip chip--muted">{{ hymn.approved_recording_count }} approved</span>
+          <span class="chip chip--muted">{{ hymn.pending_recording_count }} pending</span>
+          <span class="chip chip--muted" v-if="hymn.active_claim_count">{{ hymn.active_claim_count }} active claim(s)</span>
         </div>
-      </header>
-
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <div class="lg:col-span-2 space-y-6">
-          <section
-            v-if="hymn.score"
-            class="bg-white rounded-2xl p-6 md:p-8 shadow-sm border border-stone-100 relative overflow-hidden"
-          >
-            <div class="absolute top-0 left-0 w-1 h-full bg-orange-500"></div>
-            <h2 class="text-2xl font-bold text-black mb-6">Score</h2>
-            <div class="rounded-lg overflow-hidden border border-stone-200 bg-stone-50">
-              <img
-                v-if="!isScorePdf"
-                :src="scoreUrl"
-                :alt="`Score for ${hymn.name}`"
-                class="w-full h-auto"
-              />
-              <embed
-                v-else
-                :src="scoreUrl"
-                type="application/pdf"
-                class="w-full min-h-[600px]"
-              />
-            </div>
-          </section>
-
-          <section
-            v-if="hasLyrics"
-            class="bg-white rounded-2xl p-6 md:p-8 shadow-sm border border-stone-100 relative overflow-hidden"
-          >
-            <div class="absolute top-0 left-0 w-1 h-full bg-orange-500"></div>
-            <h2 class="text-2xl font-bold text-black mb-6">Lyrics</h2>
-            <div class="space-y-6 text-lg text-stone-900 leading-relaxed font-serif">
-              <div v-for="verse in hymn.verses" :key="verse.uuid" class="flex gap-4">
-                <span class="font-bold text-stone-600 select-none">{{ verse.number }}.</span>
-                <div class="flex flex-col">
-                  <div v-for="line in verse.lines" :key="line.uuid">{{ line.text }}</div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section
-            v-if="hasTextInfo"
-            class="bg-white rounded-2xl p-6 md:p-8 shadow-sm border border-stone-100 relative overflow-hidden"
-          >
-            <div class="absolute top-0 left-0 w-1 h-full bg-orange-500"></div>
-            <h2 class="text-2xl font-bold text-black mb-6">Text Information</h2>
-            <dl class="space-y-3 text-stone-800">
-              <div v-for="[label, value] in formatInfoEntries(hymn.text_information)" :key="label" class="flex flex-col sm:flex-row sm:gap-4">
-                <dt class="font-semibold text-stone-700 shrink-0 sm:w-32">{{ label }}</dt>
-                <dd class="text-stone-900">{{ value }}</dd>
-              </div>
-            </dl>
-          </section>
-
-          <section
-            v-if="hasTuneInfo"
-            class="bg-white rounded-2xl p-6 md:p-8 shadow-sm border border-stone-100 relative overflow-hidden"
-          >
-            <div class="absolute top-0 left-0 w-1 h-full bg-orange-500"></div>
-            <h2 class="text-2xl font-bold text-black mb-6">Tune Information</h2>
-            <dl class="space-y-3 text-stone-800">
-              <div v-for="[label, value] in formatInfoEntries(hymn.tune_information)" :key="label" class="flex flex-col sm:flex-row sm:gap-4">
-                <dt class="font-semibold text-stone-700 shrink-0 sm:w-32">{{ label }}</dt>
-                <dd class="text-stone-900">{{ value }}</dd>
-              </div>
-            </dl>
-          </section>
-
-          <section
-            v-if="hasCopyrightInfo"
-            class="bg-white rounded-2xl p-6 md:p-8 shadow-sm border border-stone-100 relative overflow-hidden"
-          >
-            <div
-              class="absolute top-0 left-0 w-1 h-full"
-              :class="hymn.text_copyrighted || hymn.music_copyrighted ? 'bg-amber-500' : 'bg-stone-300'"
-            ></div>
-            <h2 class="text-2xl font-bold text-black mb-6">Copyright</h2>
-            <div class="space-y-6 text-stone-800">
-              <div v-if="hymn.text_copyrighted || getCopyrightText(hymn.text_information)" class="space-y-2">
-                <h3 class="font-semibold text-black">Text</h3>
-                <p v-if="hymn.text_copyrighted" class="text-amber-800 font-medium">
-                  This hymn text is under copyright. Permission may be required for reproduction or public performance.
-                </p>
-                <p v-if="getCopyrightText(hymn.text_information)" class="text-stone-700">
-                  {{ getCopyrightText(hymn.text_information) }}
-                </p>
-              </div>
-              <div v-if="hymn.music_copyrighted || getCopyrightText(hymn.tune_information)" class="space-y-2">
-                <h3 class="font-semibold text-black">Music</h3>
-                <p v-if="hymn.music_copyrighted" class="text-amber-800 font-medium">
-                  This tune/music is under copyright. Permission may be required for reproduction or public performance.
-                </p>
-                <p v-if="getCopyrightText(hymn.tune_information)" class="text-stone-700">
-                  {{ getCopyrightText(hymn.tune_information) }}
-                </p>
-              </div>
-              <div
-                v-if="!hymn.text_copyrighted && !hymn.music_copyrighted"
-                class="rounded-lg bg-stone-100 p-4 text-stone-700"
-              >
-                <p class="font-medium text-stone-900">Public domain</p>
-                <p class="text-sm mt-1">The copyright information above indicates this material is in the public domain or otherwise freely usable for recordings.</p>
-              </div>
-            </div>
-          </section>
-        </div>
-
-        <aside class="space-y-6">
-          <div class="bg-white rounded-2xl p-6 shadow-sm border border-stone-100">
-            <h3 class="text-lg font-bold text-black mb-4">Contribute</h3>
-            <button class="w-full bg-orange-600 hover:bg-orange-700 text-white font-medium py-3 px-4 rounded-xl transition-colors mb-3 shadow-sm">
-              Claim this Hymn
-            </button>
-            <button class="w-full bg-stone-100 hover:bg-stone-200 text-stone-900 font-medium py-3 px-4 rounded-xl transition-colors">
-              Upload Recording
-            </button>
-          </div>
-
-          <div v-if="hymn.organ_music" class="bg-white rounded-2xl p-6 shadow-sm border border-stone-100">
-            <h3 class="text-lg font-bold text-orange-600 mb-4">Organ Reference</h3>
-            <audio controls class="w-full">
-              <source :src="mediaUrl(hymn.organ_music)" type="audio/mpeg">
-            </audio>
-          </div>
-        </aside>
+        <div v-if="notice" class="message message--success">{{ notice }}</div>
+        <div v-if="errorMsg" class="message message--error">{{ errorMsg }}</div>
       </div>
-    </div>
+
+      <aside class="callout-card">
+        <p class="eyebrow">Contribute</p>
+        <h2>Help record this hymn</h2>
+        <p class="lede">
+          Claim the hymn to signal intent, or upload a finished recording with public-domain consent.
+        </p>
+        <button class="button button--primary" type="button" :disabled="claiming || !hymn.can_claim" @click="claimHymn">
+          {{ hymn.can_claim ? (claiming ? 'Claiming…' : 'Claim this hymn') : 'Already claimed' }}
+        </button>
+        <button class="button button--ghost" type="button" @click="showUploadForm = !showUploadForm">
+          {{ showUploadForm ? 'Hide upload form' : 'Upload a recording' }}
+        </button>
+        <p v-if="!canUpload" class="detail-note">
+          Uploads are currently unavailable for this hymn’s copyright status or until you sign in.
+        </p>
+
+        <form v-if="showUploadForm" class="stack-form" @submit.prevent="uploadRecording">
+          <label class="field">
+            <span>Choir</span>
+            <select v-model="selectedChoirId">
+              <option value="">No choir listed</option>
+              <option
+                v-for="choir in dashboard?.choirs || []"
+                :key="choir.uuid"
+                :value="choir.uuid"
+              >
+                {{ choir.choir_name }}
+              </option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Performer details</span>
+            <textarea
+              v-model="performerDetails"
+              rows="3"
+              placeholder="Choir, parish, organist, or soloist details"
+            ></textarea>
+          </label>
+
+          <label class="field">
+            <span>Audio file</span>
+            <input type="file" accept="audio/*" @change="audioFile = $event.target.files?.[0] || null" />
+          </label>
+
+          <label class="checkbox checkbox--block">
+            <input v-model="releaseConsent" type="checkbox" />
+            <span>I consent to release this uploaded recording into the public domain.</span>
+          </label>
+
+          <button class="button button--primary" type="submit" :disabled="uploading || !canUpload">
+            {{ uploading ? 'Uploading…' : 'Submit recording' }}
+          </button>
+        </form>
+      </aside>
+    </section>
+
+    <section v-if="hymn.score" class="section-panel">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Score</p>
+          <h2>Reference score or scan</h2>
+        </div>
+      </div>
+      <div class="score-card">
+        <img v-if="!isPdf" :src="scoreUrl" :alt="`Score for ${hymn.name}`" />
+        <embed v-else :src="scoreUrl" type="application/pdf" class="score-card__pdf" />
+      </div>
+    </section>
+
+    <section class="section-panel" v-if="hymn.organ_music || hymn.recordings?.length">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Audio</p>
+          <h2>Listen and compare</h2>
+        </div>
+      </div>
+
+      <article v-if="hymn.organ_music" class="audio-card">
+        <div>
+          <p class="eyebrow">Imported reference</p>
+          <h3>Organ accompaniment</h3>
+        </div>
+        <audio controls class="audio-card__player">
+          <source :src="organUrl" type="audio/mpeg" />
+        </audio>
+      </article>
+
+      <article
+        v-for="recording in hymn.recordings"
+        :key="recording.uuid"
+        class="audio-card"
+      >
+        <div>
+          <p class="eyebrow">Community recording</p>
+          <h3>{{ recording.choir?.choir_name || recording.user?.email || 'Submitted recording' }}</h3>
+          <p class="stack-item__copy" v-if="recording.performer_details">{{ recording.performer_details }}</p>
+          <p class="stack-item__meta" v-if="authState.user?.is_admin || recording.is_mine">
+            Status: {{ recording.status }}
+          </p>
+          <p class="stack-item__meta" v-if="recording.internal_notes">{{ recording.internal_notes }}</p>
+        </div>
+        <audio controls class="audio-card__player">
+          <source :src="buildMediaUrl(recording.audio_file)" type="audio/mpeg" />
+        </audio>
+      </article>
+    </section>
+
+    <section v-if="hymn.raw_lyrics" class="section-panel">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Text</p>
+          <h2>Lyrics</h2>
+        </div>
+      </div>
+      <div class="lyrics-grid">
+        <article v-for="verse in hymn.verses" :key="verse.uuid" class="verse-card">
+          <p class="eyebrow">Verse {{ verse.number }}</p>
+          <div class="verse-card__lines">
+            <p v-for="line in verse.lines" :key="line.uuid">{{ line.text }}</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="section-panel section-panel--split">
+      <div class="metadata-card">
+        <p class="eyebrow">Rights</p>
+        <h2>Copyright status</h2>
+        <div class="chip-row">
+          <span class="chip chip--muted">Text: {{ hymn.text_copyrighted ? 'Copyrighted' : 'Public domain' }}</span>
+          <span class="chip chip--muted">Music: {{ hymn.music_copyrighted ? 'Copyrighted' : 'Public domain' }}</span>
+        </div>
+      </div>
+      <div class="metadata-card">
+        <p class="eyebrow">Source metadata</p>
+        <h2>Imported details</h2>
+        <dl class="metadata-list">
+          <template v-for="[label, value] in Object.entries(hymn.text_information || {})" :key="`text-${label}`">
+            <dt>{{ label }}</dt>
+            <dd>{{ value }}</dd>
+          </template>
+          <template v-for="[label, value] in Object.entries(hymn.tune_information || {})" :key="`tune-${label}`">
+            <dt>{{ label }}</dt>
+            <dd>{{ value }}</dd>
+          </template>
+        </dl>
+      </div>
+    </section>
   </div>
 </template>

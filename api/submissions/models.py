@@ -1,11 +1,17 @@
 import uuid
+from datetime import timedelta
 
 from core.models import Hymn
 from django.contrib.auth import get_user_model
 from django.db import models
+from django.utils import timezone
 from simple_history.models import HistoricalRecords
 
 User = get_user_model()
+
+
+def default_invitation_expiry():
+    return timezone.now() + timedelta(days=14)
 
 
 class BaseModel(models.Model):
@@ -62,8 +68,19 @@ class Recording(BaseModel):
     user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
     choir = models.ForeignKey(Choir, on_delete=models.SET_NULL, null=True, blank=True)
     audio_file = models.FileField(upload_to="recordings/")
+    performer_details = models.TextField(null=True, blank=True)
+    release_to_public_domain = models.BooleanField(default=False)
+    release_confirmed_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="Pending")
     internal_notes = models.TextField(null=True, blank=True)
+    moderated_at = models.DateTimeField(null=True, blank=True)
+    moderated_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="moderated_recordings",
+    )
     history = HistoricalRecords()
 
     def __str__(self):
@@ -85,3 +102,48 @@ class Claim(BaseModel):
 
     def __str__(self):
         return f"Claim: {self.hymn} by {self.user.email}"
+
+
+class ChoirInvitation(BaseModel):
+    STATUS_CHOICES = (
+        ("Pending", "Pending"),
+        ("Accepted", "Accepted"),
+        ("Expired", "Expired"),
+        ("Revoked", "Revoked"),
+    )
+
+    choir = models.ForeignKey(
+        Choir, on_delete=models.CASCADE, related_name="invitations"
+    )
+    email = models.EmailField()
+    role = models.CharField(
+        max_length=50, choices=UserChoir.ROLE_CHOICES, default="Member"
+    )
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="Pending")
+    expires_at = models.DateTimeField(default=default_invitation_expiry)
+    invited_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="sent_choir_invitations",
+    )
+    accepted_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="accepted_choir_invitations",
+    )
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    history = HistoricalRecords()
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.email} -> {self.choir.choir_name}"
+
+    @property
+    def is_expired(self):
+        return self.expires_at <= timezone.now()

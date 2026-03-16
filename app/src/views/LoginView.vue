@@ -1,9 +1,11 @@
 <script setup>
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { login } from '../services/auth'
 
+const route = useRoute()
 const router = useRouter()
+
 const email = ref('')
 const password = ref('')
 const errorMsg = ref('')
@@ -12,10 +14,9 @@ const loading = ref(false)
 async function handleLogin() {
   loading.value = true
   errorMsg.value = ''
-
   const result = await login(email.value, password.value)
   if (result.success) {
-    router.push('/dashboard')
+    router.push(route.query.redirect || (result.user.is_admin ? '/studio' : '/dashboard'))
   } else {
     errorMsg.value = result.error
   }
@@ -24,44 +25,34 @@ async function handleLogin() {
 </script>
 
 <template>
-  <div class="max-w-md mx-auto mt-12 bg-white p-8 rounded-2xl shadow-sm border border-stone-100 animate-in fade-in transition-all">
-    <h1 class="text-3xl font-extrabold text-black mb-6 text-center">Sign In</h1>
+  <div class="auth-shell">
+    <section class="auth-card">
+      <p class="eyebrow">Welcome back</p>
+      <h1>Sign in</h1>
+      <p class="lede">Resume your dashboard, moderation queue, or choir management.</p>
 
-    <div v-if="errorMsg" class="mb-6 p-4 bg-red-50 text-red-700 rounded-xl text-sm font-medium">
-      {{ errorMsg }}
-    </div>
+      <div v-if="errorMsg" class="message message--error">{{ errorMsg }}</div>
 
-    <form @submit.prevent="handleLogin" class="space-y-6">
-      <div>
-        <label class="block text-sm font-semibold text-stone-700 mb-2">Email</label>
-        <input
-          v-model="email"
-          type="email"
-          required
-          class="block w-full px-4 py-3 border border-stone-200 rounded-xl bg-stone-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500 transition-colors"
-          placeholder="chorister@example.com"
-        />
+      <form class="stack-form" @submit.prevent="handleLogin">
+        <label class="field">
+          <span>Email</span>
+          <input v-model="email" type="email" autocomplete="email" required />
+        </label>
+
+        <label class="field">
+          <span>Password</span>
+          <input v-model="password" type="password" autocomplete="current-password" required />
+        </label>
+
+        <button class="button button--primary" type="submit" :disabled="loading">
+          {{ loading ? 'Signing in…' : 'Continue' }}
+        </button>
+      </form>
+
+      <div class="auth-links">
+        <RouterLink to="/register">Create an account</RouterLink>
+        <RouterLink to="/password-reset">Forgot your password?</RouterLink>
       </div>
-
-      <div>
-        <label class="block text-sm font-semibold text-stone-700 mb-2">Password</label>
-        <input
-          v-model="password"
-          type="password"
-          required
-          class="block w-full px-4 py-3 border border-stone-200 rounded-xl bg-stone-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500 transition-colors"
-          placeholder="••••••••"
-        />
-      </div>
-
-      <button
-        type="submit"
-        :disabled="loading"
-        class="w-full bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white font-bold py-3 px-4 rounded-xl transition-colors shadow-sm"
-      >
-        <span v-if="loading">Signing in...</span>
-        <span v-else>Continue</span>
-      </button>
-    </form>
+    </section>
   </div>
 </template>

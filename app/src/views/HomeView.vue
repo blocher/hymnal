@@ -1,212 +1,154 @@
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
+import ProgressMeter from '../components/ProgressMeter.vue'
 import api from '../services/api'
 
-const STORAGE_KEY = 'hymnal-explore-active-tab'
-
-const hymnals = ref([])
-const hymns = ref([])
-const activeHymnalId = ref(null)
-const searchQuery = ref('')
 const loading = ref(true)
-
-function getStoredHymnalId() {
-  try {
-    return localStorage.getItem(STORAGE_KEY)
-  } catch {
-    return null
-  }
-}
-
-function setStoredHymnalId(id) {
-  try {
-    if (id) {
-      localStorage.setItem(STORAGE_KEY, id)
-    } else {
-      localStorage.removeItem(STORAGE_KEY)
-    }
-  } catch {
-    // ignore
-  }
-}
+const site = ref(null)
 
 onMounted(async () => {
   try {
-    const [hymnalsRes, hymnsRes] = await Promise.all([
-      api.get('/core/hymnals'),
-      api.get('/core/hymns')
-    ])
-    hymnals.value = hymnalsRes.data
-    hymns.value = hymnsRes.data
-    if (hymnals.value.length > 0) {
-      const stored = getStoredHymnalId()
-      const validStored = stored && hymnals.value.some((h) => h.uuid === stored)
-      activeHymnalId.value = validStored ? stored : hymnals.value[0].uuid
-    }
+    const response = await api.get('/core/site')
+    site.value = response.data
   } catch (error) {
-    console.error('Failed to load data:', error)
+    console.error('Failed to load site payload', error)
   } finally {
     loading.value = false
   }
 })
-
-watch(activeHymnalId, (id) => {
-  if (!id && hymnals.value.length > 0) {
-    activeHymnalId.value = hymnals.value[0].uuid
-  } else if (id) {
-    setStoredHymnalId(id)
-  }
-})
-
-const filteredHymns = computed(() => {
-  let list = hymns.value
-  if (activeHymnalId.value) {
-    list = list.filter((h) => h.hymnal.uuid === activeHymnalId.value)
-  }
-  const q = searchQuery.value?.trim().toLowerCase()
-  if (q) {
-    list = list.filter(
-      (h) =>
-        h.name.toLowerCase().includes(q) ||
-        (h.tune?.tune_name?.toLowerCase().includes(q) ?? false) ||
-        h.verses?.some((v) =>
-          v.lines?.some((l) => l.text?.toLowerCase().includes(q))
-        )
-    )
-  }
-  return list
-})
-
-function hasCopyrightIssue(hymn) {
-  return hymn.text_copyrighted || hymn.music_copyrighted
-}
 </script>
 
 <template>
-  <div class="space-y-8 animate-in fade-in duration-500">
-    <div class="text-center max-w-2xl mx-auto space-y-4">
-      <h1 class="text-4xl font-extrabold tracking-tight text-black">
-        Explore the Archive
-      </h1>
-      <p class="text-lg text-stone-600">
-        Browse crowdsourced recordings from the Hymnal 1982 and 1940.
-      </p>
-    </div>
-
-    <div class="max-w-xl mx-auto">
-      <div class="relative group">
-        <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-          <svg
-            class="h-5 w-5 text-stone-400 group-focus-within:text-orange-500 transition-colors"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-            />
-          </svg>
+  <div class="page-stack" v-if="!loading && site">
+    <section class="hero-panel">
+      <div class="hero-panel__copy">
+        <p class="eyebrow">Public archive, still growing</p>
+        <h1>{{ site.settings.hero_title }}</h1>
+        <p class="lede">
+          {{ site.settings.hero_body }}
+        </p>
+        <div class="hero-panel__actions">
+          <RouterLink to="/library" class="button button--primary">Explore the Library</RouterLink>
+          <RouterLink to="/register" class="button button--ghost">Become a Submitter</RouterLink>
         </div>
-        <input
-          v-model="searchQuery"
-          type="text"
-          class="block w-full pl-10 pr-3 py-3 border border-stone-200 rounded-xl leading-5 bg-white placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500 sm:text-lg transition-shadow shadow-sm"
-          placeholder="Search by title, tune, or lyrics..."
+      </div>
+      <div class="hero-panel__card">
+        <h2>Coverage so far</h2>
+        <ProgressMeter
+          label="Approved recordings"
+          :count="site.global_progress.approved"
+          :total="site.global_progress.total"
+          tone="oxblood"
+        />
+        <ProgressMeter
+          label="Pending review"
+          :count="site.global_progress.pending_no_approved"
+          :total="site.global_progress.total"
+          tone="gold"
+        />
+        <ProgressMeter
+          label="Still needed"
+          :count="site.global_progress.needed"
+          :total="site.global_progress.total"
+          tone="evergreen"
         />
       </div>
-    </div>
+    </section>
 
-    <div v-if="loading" class="flex justify-center py-12">
-      <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-orange-600"></div>
-    </div>
-
-    <template v-else>
-      <div
-        class="flex flex-wrap gap-2 border-b border-stone-200 pb-4"
-        role="tablist"
-      >
-        <button
-          v-for="hymnal in hymnals"
-          :key="hymnal.uuid"
-          type="button"
-          role="tab"
-          :aria-selected="activeHymnalId === hymnal.uuid"
-          :class="[
-            'inline-flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-colors',
-            activeHymnalId === hymnal.uuid
-              ? 'bg-orange-500 text-white shadow-sm'
-              : 'bg-white text-stone-600 hover:bg-stone-100 border border-stone-200'
-          ]"
-          @click="activeHymnalId = hymnal.uuid"
-        >
-          {{ hymnal.name }}
-          <span
-            v-if="hymnal.has_copyright_issues"
-            class="inline-flex items-center"
-            title="Some hymns in this hymnal have copyright restrictions"
-          >
-            <svg
-              class="h-4 w-4"
-              :class="activeHymnalId === hymnal.uuid ? 'text-amber-200' : 'text-amber-600'"
-              fill="currentColor"
-              viewBox="0 0 20 20"
-            >
-              <path
-                fill-rule="evenodd"
-                d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z"
-                clip-rule="evenodd"
-              />
-            </svg>
-          </span>
-        </button>
-      </div>
-
-      <div class="bg-white rounded-xl border border-stone-200 shadow-sm overflow-hidden">
-        <div v-if="filteredHymns.length === 0" class="py-12 text-center text-stone-500">
-          No hymns found. Try another search.
+    <section class="section-panel">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Hymnal progress</p>
+          <h2>Where the archive stands</h2>
         </div>
-        <ul v-else class="divide-y divide-stone-100">
-          <li v-for="hymn in filteredHymns" :key="hymn.uuid">
-            <router-link
-              :to="'/hymn/' + hymn.uuid"
-              class="flex items-center gap-4 px-4 py-3 hover:bg-stone-50 transition-colors group"
-            >
-              <span class="w-16 shrink-0 text-sm font-semibold text-stone-700 tabular-nums">
-                {{ hymn.service_music ? 'S' : '' }}{{ hymn.number }}
-              </span>
-              <span class="flex-1 min-w-0 font-medium text-black group-hover:text-orange-600 transition-colors truncate">
-                {{ hymn.name }}
-              </span>
-              <span
-                v-if="hymn.tune"
-                class="hidden sm:block shrink-0 text-sm text-stone-500 truncate max-w-48"
-              >
-                {{ hymn.tune.tune_name }}
-              </span>
-              <span
-                v-if="hasCopyrightIssue(hymn)"
-                class="shrink-0 inline-flex"
-                title="Copyrighted text or music"
-              >
-                <svg
-                  class="h-4 w-4 text-amber-600"
-                  fill="currentColor"
-                  viewBox="0 0 20 20"
-                >
-                  <path
-                    fill-rule="evenodd"
-                    d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z"
-                    clip-rule="evenodd"
-                  />
-                </svg>
-              </span>
-            </router-link>
-          </li>
-        </ul>
+        <RouterLink to="/library" class="section-link">Open the explorer</RouterLink>
       </div>
-    </template>
+      <div class="metrics-grid">
+        <article v-for="item in site.hymnal_progress" :key="item.hymnal.uuid" class="metric-card">
+          <h3>{{ item.hymnal.name }}</h3>
+          <p class="metric-card__count">{{ item.progress.total }} hymns</p>
+          <ProgressMeter label="Approved" :count="item.progress.approved" :total="item.progress.total" tone="oxblood" />
+          <ProgressMeter label="Pending" :count="item.progress.pending_no_approved" :total="item.progress.total" tone="gold" />
+          <ProgressMeter label="Needed" :count="item.progress.needed" :total="item.progress.total" tone="evergreen" />
+        </article>
+      </div>
+    </section>
+
+    <section class="section-panel section-panel--split">
+      <div>
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Priority hymns</p>
+            <h2>Most needed next</h2>
+          </div>
+        </div>
+        <div class="stack-list">
+          <RouterLink
+            v-for="hymn in site.priority_hymns"
+            :key="hymn.uuid"
+            :to="`/hymns/${hymn.uuid}`"
+            class="stack-item"
+          >
+            <div>
+              <p class="stack-item__meta">{{ hymn.hymnal.name }} · {{ hymn.display_number }}</p>
+              <h3>{{ hymn.name }}</h3>
+            </div>
+            <span class="status-pill status-pill--needed">Needed</span>
+          </RouterLink>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Recent additions</p>
+            <h2>Newest catalog entries</h2>
+          </div>
+        </div>
+        <div class="stack-list">
+          <RouterLink
+            v-for="hymn in site.recent_hymns"
+            :key="hymn.uuid"
+            :to="`/hymns/${hymn.uuid}`"
+            class="stack-item"
+          >
+            <div>
+              <p class="stack-item__meta">{{ hymn.hymnal.name }} · {{ hymn.display_number }}</p>
+              <h3>{{ hymn.name }}</h3>
+            </div>
+            <span class="status-pill" :class="`status-pill--${hymn.recording_status}`">
+              {{ hymn.recording_status }}
+            </span>
+          </RouterLink>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-panel section-panel--split">
+      <div class="callout-card">
+        <p class="eyebrow">How to contribute</p>
+        <h2>Join the recording effort</h2>
+        <ol class="ordered-list">
+          <li>Create an account and explore hymns that still need recordings.</li>
+          <li>Claim a hymn, review its copyright status, and prepare your session.</li>
+          <li>Upload the recording with public-domain consent and track review in your dashboard.</li>
+        </ol>
+        <RouterLink to="/register" class="button button--primary">Start contributing</RouterLink>
+      </div>
+      <div class="callout-card callout-card--map">
+        <p class="eyebrow">Choir presence</p>
+        <h2>See the choir map</h2>
+        <p class="lede">
+          Browse participating choirs, discover local contributors, and watch the geographic reach of the archive take shape.
+        </p>
+        <RouterLink to="/choirs/map" class="button button--ghost">Open choir map</RouterLink>
+      </div>
+    </section>
+  </div>
+
+  <div v-else class="empty-state-card">
+    <h1>Loading the archive…</h1>
+    <p>Site data is on its way.</p>
   </div>
 </template>

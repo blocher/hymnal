@@ -1,9 +1,19 @@
 <script setup>
-import { onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted } from 'vue'
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { authState, checkAuth, logout } from './services/auth'
 
+const route = useRoute()
 const router = useRouter()
+
+const publicLinks = [
+  { label: 'Library', to: '/library' },
+  { label: 'Choir Map', to: '/choirs/map' },
+  { label: 'About', to: '/about' },
+  { label: 'FAQ', to: '/faq' },
+]
+
+const pageIsStudio = computed(() => route.path.startsWith('/studio'))
 
 onMounted(async () => {
   await checkAuth()
@@ -16,39 +26,82 @@ async function handleLogout() {
 </script>
 
 <template>
-  <div class="min-h-screen bg-stone-50 text-stone-900 font-sans antialiased">
-    <div v-if="authState.loading" class="fixed inset-0 bg-white flex items-center justify-center z-50">
-      <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-orange-600"></div>
+  <div class="app-shell">
+    <div v-if="authState.loading" class="fixed inset-0 z-50 grid place-items-center bg-[rgba(19,15,12,0.22)] backdrop-blur-sm">
+      <div class="loading-card">
+        <div class="loading-glyph"></div>
+        <p>Gathering the library…</p>
+      </div>
     </div>
 
-    <nav v-else class="bg-white border-b border-stone-200 px-6 py-4 flex items-center justify-between shadow-sm sticky top-0 z-40">
-      <div class="flex items-center gap-6">
-        <div class="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-orange-600 to-amber-600">
-          Hymnal Recording Library
-        </div>
-        <div class="hidden md:flex gap-4 items-center">
-          <router-link to="/" class="text-stone-600 hover:text-orange-600 font-medium transition-colors" active-class="text-orange-600">Browse</router-link>
-          <router-link to="/map" class="text-stone-600 hover:text-orange-600 font-medium transition-colors" active-class="text-orange-600">Choir Map</router-link>
+    <div class="site-backdrop"></div>
 
-          <router-link v-if="authState.user?.is_admin" to="/admin" class="text-orange-600 hover:text-orange-800 font-bold transition-colors">Admin Queue</router-link>
-        </div>
+    <header class="site-header">
+      <RouterLink to="/" class="brandmark">
+        <span class="brandmark__eyebrow">Episcopal Hymnody</span>
+        <span class="brandmark__title">Hymnal Recording Library</span>
+      </RouterLink>
+
+      <nav class="site-nav">
+        <RouterLink
+          v-for="link in publicLinks"
+          :key="link.to"
+          :to="link.to"
+          class="site-nav__link"
+        >
+          {{ link.label }}
+        </RouterLink>
+      </nav>
+
+      <div class="site-actions">
+        <RouterLink
+          v-if="authState.isAuthenticated"
+          to="/dashboard"
+          class="button button--ghost"
+        >
+          Dashboard
+        </RouterLink>
+        <RouterLink
+          v-if="authState.user?.is_admin"
+          to="/studio"
+          class="button button--ghost"
+        >
+          Studio
+        </RouterLink>
+        <RouterLink
+          v-if="!authState.isAuthenticated"
+          to="/login"
+          class="button button--primary"
+        >
+          Sign In
+        </RouterLink>
+        <button
+          v-else
+          class="button button--primary"
+          type="button"
+          @click="handleLogout"
+        >
+          Sign Out
+        </button>
       </div>
-      <div class="flex items-center gap-4">
-        <template v-if="authState.isAuthenticated">
-          <router-link to="/dashboard" class="text-sm font-medium px-4 py-2 rounded-full border border-stone-200 hover:border-orange-600 hover:text-orange-600 transition-all bg-white shadow-sm">
-            Submitter Dashboard
-          </router-link>
-          <button @click="handleLogout" class="text-sm font-medium text-stone-500 hover:text-stone-700">Logout</button>
-        </template>
-        <template v-else>
-          <router-link to="/login" class="text-sm font-medium px-5 py-2 rounded-full border border-orange-600 text-orange-600 hover:bg-orange-50 transition-colors shadow-sm">
-            Sign In
-          </router-link>
-        </template>
-      </div>
-    </nav>
-    <main v-if="!authState.loading" class="max-w-7xl mx-auto px-4 py-8 sm:px-6 lg:px-8">
-      <router-view />
+    </header>
+
+    <main :class="pageIsStudio ? 'main-shell main-shell--wide' : 'main-shell'">
+      <RouterView />
     </main>
+
+    <footer class="site-footer">
+      <div>
+        <p class="site-footer__title">A public archive in progress</p>
+        <p class="site-footer__copy">
+          Built to gather choir-led recordings of the Hymnal 1982 and Hymnal 1940.
+        </p>
+      </div>
+      <div class="site-footer__links">
+        <RouterLink to="/about">About</RouterLink>
+        <RouterLink to="/faq">FAQ</RouterLink>
+        <RouterLink to="/library">Explore the Library</RouterLink>
+      </div>
+    </footer>
   </div>
 </template>
