@@ -1,4 +1,5 @@
 from typing import List, Optional
+from uuid import UUID
 
 from ninja import ModelSchema, Schema
 
@@ -8,7 +9,17 @@ from .models import FAQ, AboutContent, Hymn, Hymnal, Tune, Verse, VerseLine
 class HymnalSchema(ModelSchema):
     class Meta:
         model = Hymnal
-        fields = ["uuid", "name", "hymnary_url"]
+        fields = ["uuid", "name", "hymnary_url", "order"]
+
+
+class HymnalWithCopyrightSchema(Schema):
+    """Hymnal with copyright status; has_copyright_issues comes from queryset annotation."""
+
+    uuid: UUID
+    name: str
+    hymnary_url: Optional[str] = None
+    order: int = 0
+    has_copyright_issues: bool = False
 
 
 class TuneSchema(ModelSchema):

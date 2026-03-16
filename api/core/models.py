@@ -16,7 +16,11 @@ class BaseModel(models.Model):
 class Hymnal(BaseModel):
     name = models.CharField(max_length=255)
     hymnary_url = models.URLField(null=True, blank=True)
+    order = models.IntegerField(default=0)
     history = HistoricalRecords()
+
+    class Meta:
+        ordering = ["order"]
 
     def __str__(self):
         return self.name

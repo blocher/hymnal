@@ -147,6 +147,11 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 
+# Media files (user uploads, scores, etc.)
+# Scores live in api/scores/ (upload_to="scores/")
+MEDIA_ROOT = BASE_DIR
+MEDIA_URL = "/media/"
+
 # Default primary key field type
 # https://docs.djangoproject.com/en/4.2/ref/settings/#default-auto-field
 

@@ -25,7 +25,7 @@ const pendingCount = computed(() => {
   <div class="space-y-6 animate-in fade-in duration-500">
     <header class="flex items-center justify-between border-b border-stone-200 pb-6">
       <div>
-        <h1 class="text-3xl font-extrabold text-stone-900">Approval Queue</h1>
+        <h1 class="text-3xl font-extrabold text-black">Approval Queue</h1>
         <p class="text-stone-600 mt-1">Review pending recordings submitted by users.</p>
       </div>
       <span class="bg-orange-100 text-orange-800 text-sm font-bold px-3 py-1 rounded-full">
@@ -42,7 +42,7 @@ const pendingCount = computed(() => {
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
         </svg>
       </div>
-      <h3 class="text-xl font-bold text-stone-900 mb-2">All caught up!</h3>
+      <h3 class="text-xl font-bold text-black mb-2">All caught up!</h3>
       <p class="text-stone-500">There are no pending recordings in the queue.</p>
     </div>
     <div v-else class="space-y-4">

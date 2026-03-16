@@ -10,10 +10,15 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 
 HYMNALS_CONFIG = {
-    "eh1982": {"url": "https://hymnary.org/hymnal/EH1982", "name": "The Hymnal 1982"},
+    "eh1982": {
+        "url": "https://hymnary.org/hymnal/EH1982",
+        "name": "The Hymnal 1982",
+        "order": 0,
+    },
     "hpec1940": {
         "url": "https://hymnary.org/hymnal/HPEC1940",
         "name": "The Hymnal 1940",
+        "order": 1,
     },
 }
 
@@ -35,11 +40,17 @@ class Command(BaseCommand):
         parser.add_argument(
             "--overwrite", action="store_true", help="Overwrite existing data"
         )
+        parser.add_argument(
+            "--skip-service-music",
+            action="store_true",
+            help="Skip hymns that start with 'S'",
+        )
 
     def handle(self, *args, **options):
         target = options["hymnal"]
         self.dry_run = options["dry_run"]
         self.overwrite = options["overwrite"]
+        self.skip_service_music = options["skip_service_music"]
 
         targets = ["eh1982", "hpec1940"] if target == "all" else [target]
 
@@ -49,40 +60,62 @@ class Command(BaseCommand):
             if not self.dry_run:
                 hymnal, _ = Hymnal.objects.get_or_create(
                     name=hymnal_data["name"],
-                    defaults={"hymnary_url": hymnal_data["url"]},
+                    defaults={
+                        "hymnary_url": hymnal_data["url"],
+                        "order": hymnal_data.get("order", 0),
+                    },
                 )
 
             hymn_links = []
-            next_url = hymnal_data["url"]
+            base_url = hymnal_data["url"]
             headers = {"User-Agent": "Mozilla/5.0 (compatible; HymnalRecorderBot/1.0)"}
 
-            while next_url:
-                self.stdout.write(f"Fetching index page: {next_url}")
-                response = requests.get(next_url, headers=headers)
-                if response.status_code != 200:
-                    self.stdout.write(self.style.ERROR(f"Failed to fetch {next_url}"))
-                    break
+            # Fetch first page to get total page count from pager-last
+            self.stdout.write(f"Fetching index page: {base_url}")
+            response = requests.get(base_url, headers=headers)
+            if response.status_code != 200:
+                self.stdout.write(self.style.ERROR(f"Failed to fetch {base_url}"))
+                continue
 
-                soup = BeautifulSoup(response.text, "html.parser")
+            soup = BeautifulSoup(response.text, "html.parser")
+            last_page = 0
+            pager_last = soup.select_one(".pager-last a")
+            if pager_last and pager_last.get("href"):
+                match = re.search(r"[?&]page=(\d+)", pager_last["href"])
+                if match:
+                    last_page = int(match.group(1))
+
+            # Iterate through all pages explicitly (more reliable than following pager-next)
+            for page_num in range(last_page + 1):
+                if page_num > 0:
+                    time.sleep(0.5)  # Throttle index page fetches
+                    page_url = f"{base_url}?page={page_num}"
+                    self.stdout.write(f"Fetching index page: {page_url}")
+                    response = requests.get(page_url, headers=headers)
+                    if response.status_code != 200:
+                        self.stdout.write(
+                            self.style.ERROR(f"Failed to fetch {page_url}")
+                        )
+                        continue
+                    soup = BeautifulSoup(response.text, "html.parser")
+
                 for a in soup.find_all("a", href=True):
                     href = a["href"].split("#")[0]  # Strip fragments
                     if f"/hymn/{code.upper()}" in href and "/page/" not in href:
+                        if self.skip_service_music:
+                            # Exclude service music (S-prefixed numbers) when building list
+                            match = re.search(r"/([^/]+)$", href.split("?")[0])
+                            if (
+                                match
+                                and match.group(1).upper().startswith("S")
+                                and match.group(1)[1:].isdigit()
+                            ):
+                                continue
                         if not href.startswith("http"):
                             href = f"https://hymnary.org{href}"
                         hymn_links.append(href)
 
-                pager = soup.select_one(".pager-next a")
-                if pager and pager.get("href"):
-                    href = pager["href"]
-                    next_url = (
-                        f"https://hymnary.org{href}"
-                        if not href.startswith("http")
-                        else href
-                    )
-                else:
-                    break
-
-            # Deduplicate while preserving order length
+            # Deduplicate while preserving order
             hymn_links = list(dict.fromkeys(hymn_links))
             self.stdout.write(
                 self.style.SUCCESS(f"Found {len(hymn_links)} hymns for {code}")
@@ -106,6 +139,8 @@ class Command(BaseCommand):
 
                 h2s = detail_soup.find_all("h2")
                 raw_title = h2s[-1].text.strip() if h2s else "Unknown Title"
+                # Strip leading number and optional dot from title (e.g. "1. Father" -> "Father", "S1. O Lord" -> "O Lord")
+                raw_title = re.sub(r"^(?:S)?\d+\.?\s*", "", raw_title)
 
                 # Parse number and service_music from URL or title
                 # e.g. https://hymnary.org/hymn/EH1982/S4 or 123
@@ -133,39 +168,43 @@ class Command(BaseCommand):
                 music_copyrighted = False
                 tune_name = None
 
-                # Locate the Text Information table
-                text_div = detail_soup.find("div", id="text")
-                if text_div:
-                    for tr in text_div.find_all("tr"):
-                        ths = tr.find_all("th")
-                        tds = tr.find_all("td")
-                        if ths and tds:
-                            key = ths[0].text.strip().replace(":", "")
-                            val = tds[0].text.strip()
-                            text_info[key] = val
-                            if (
-                                key.lower() == "copyright"
-                                and "public domain" not in val.lower()
-                            ):
-                                text_copyrighted = True
+                # Hymnary uses tables with span.hy_infoLabel / span.hy_infoItem (not th/td)
+                for tbl in detail_soup.find_all("table", class_="infoTable"):
+                    first_row = tbl.find("tr")
+                    if not first_row:
+                        continue
 
-                # Locate the Tune Information table
-                tune_div = detail_soup.find("div", id="tune")
-                if tune_div:
-                    for tr in tune_div.find_all("tr"):
-                        ths = tr.find_all("th")
-                        tds = tr.find_all("td")
-                        if ths and tds:
-                            key = ths[0].text.strip().replace(":", "")
-                            val = tds[0].text.strip()
-                            tune_info[key] = val
-                            if key.lower() == "tune name":
-                                tune_name = val
-                            if (
-                                key.lower() == "copyright"
-                                and "public domain" not in val.lower()
-                            ):
-                                music_copyrighted = True
+                    row_text = first_row.text.lower()
+
+                    if "text information" in row_text:
+                        for tr in tbl.find_all("tr", class_="result-row"):
+                            label_span = tr.find("span", class_="hy_infoLabel")
+                            item_span = tr.find("span", class_="hy_infoItem")
+                            if label_span and item_span:
+                                key = label_span.text.strip().rstrip(":")
+                                val = item_span.get_text(strip=True)
+                                text_info[key] = val
+                                if (
+                                    key.lower() == "copyright"
+                                    and "public domain" not in val.lower()
+                                ):
+                                    text_copyrighted = True
+
+                    if "tune information" in row_text:
+                        for tr in tbl.find_all("tr", class_="result-row"):
+                            label_span = tr.find("span", class_="hy_infoLabel")
+                            item_span = tr.find("span", class_="hy_infoItem")
+                            if label_span and item_span:
+                                key = label_span.text.strip().rstrip(":")
+                                val = item_span.get_text(strip=True)
+                                tune_info[key] = val
+                                if key.lower() == "name":
+                                    tune_name = val
+                                if (
+                                    key.lower() == "copyright"
+                                    and "public domain" not in val.lower()
+                                ):
+                                    music_copyrighted = True
 
                 with transaction.atomic():
                     tune_obj = None
@@ -237,15 +276,31 @@ class Command(BaseCommand):
             if clean_lines:
                 verse = Verse.objects.create(hymn=hymn, number=verse_num)
                 for order, txt in enumerate(clean_lines):
-                    VerseLine.objects.create(verse=verse, order=order + 1, text=txt)
+                    # Remove leading numbers like "1 " or "1. "
+                    clean_txt = re.sub(r"^\d+\.?\s*", "", txt)
+                    VerseLine.objects.create(
+                        verse=verse, order=order + 1, text=clean_txt
+                    )
                 verse_num += 1
 
     def _download_page_scan(self, soup, hymn, headers):
         if hymn.score:
             return  # Don't overwrite if it already exists
 
-        # Hymnary usually has an image scan in a div w/ class 'page-scan' or similar
-        img_tag = soup.select_one("#page_scans img")
+        # Score tab content is in div#score; image has class instance_pagescan
+        score_div = soup.find("div", id="score")
+        img_tag = None
+        if score_div:
+            img_tag = score_div.find("img", class_="instance_pagescan")
+        if not img_tag:
+            img_tag = soup.find("img", class_="instance_pagescan")
+        if not img_tag:
+            for img in soup.find_all("img"):
+                src = img.get("src", "")
+                if "/page/fetch/" in src:
+                    img_tag = img
+                    break
+
         if not img_tag or not img_tag.get("src"):
             return
 
@@ -253,13 +308,17 @@ class Command(BaseCommand):
         if not img_url.startswith("http"):
             img_url = f"https://hymnary.org{img_url}"
 
-        # To get the high-res, often you can transform the thumbnail URL or follow a link.
-        # For simplicity in this skeleton, we will download the `img_url`.
+        # Use high-res URL: /page/fetch/EH1982/229/low/1 -> /page/fetch/EH1982/229/high
+        img_url = re.sub(r"/low(?:/\d+)?$", "/high", img_url)
+
         try:
             resp = requests.get(img_url, headers=headers)
             if resp.status_code == 200:
+                # Determine extension from Content-Type or default to png
+                content_type = resp.headers.get("Content-Type", "")
+                ext = "png" if "png" in content_type else "jpg"
                 hymn.score.save(
-                    f"{hymn.hymnal.name}_{hymn.number}.png",
+                    f"{hymn.hymnal.name}_{hymn.number}.{ext}",
                     File(BytesIO(resp.content)),
                     save=True,
                 )

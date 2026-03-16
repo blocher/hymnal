@@ -5,8 +5,8 @@
   --primary-hover: #9a3412;
   --bg-color: #fafaf9; /* Warm off-white */
   --surface: #ffffff;
-  --text-main: #292524;
-  --text-muted: #78716c;
+  --text-main: #0a0a0a;
+  --text-muted: #44403c;
   --border: #e7e5e4;
   --danger: #dc2626;
   --success: #16a34a;
@@ -76,4 +76,12 @@ nav a {
 
 nav a:hover, nav a.router-link-active {
   color: var(--primary);
+}
+
+/* Ensure page titles and headings are always readable */
+#app h1,
+#app h2,
+#app h3 {
+  color: #0a0a0a !important;
+  font-weight: 700 !important;
 }

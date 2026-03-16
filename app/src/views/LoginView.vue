@@ -25,7 +25,7 @@ async function handleLogin() {
 
 <template>
   <div class="max-w-md mx-auto mt-12 bg-white p-8 rounded-2xl shadow-sm border border-stone-100 animate-in fade-in transition-all">
-    <h1 class="text-3xl font-extrabold text-stone-900 mb-6 text-center">Sign In</h1>
+    <h1 class="text-3xl font-extrabold text-black mb-6 text-center">Sign In</h1>
 
     <div v-if="errorMsg" class="mb-6 p-4 bg-red-50 text-red-700 rounded-xl text-sm font-medium">
       {{ errorMsg }}

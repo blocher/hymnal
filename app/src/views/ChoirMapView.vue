@@ -4,7 +4,7 @@
 <template>
   <div class="space-y-6 animate-in fade-in duration-500">
     <div>
-      <h1 class="text-3xl font-extrabold text-stone-900">Choir Map</h1>
+      <h1 class="text-3xl font-extrabold text-black">Choir Map</h1>
       <p class="text-stone-600 mt-2">Discover participating choirs around the world.</p>
     </div>
     <div class="w-full h-[600px] bg-stone-200 rounded-2xl border border-stone-200 shadow-inner flex items-center justify-center relative overflow-hidden">
